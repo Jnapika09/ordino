@@ -1,0 +1,847 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Global Hardened Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isPlatformAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'smadhusudhan9885249346@gmail.com';
+    }
+
+    function isBusinessOwner(businessId) {
+      return isSignedIn()
+        && isValidId(businessId)
+        && exists(/databases/$(database)/documents/businesses/$(businessId))
+        && get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == request.auth.uid;
+    }
+
+    function isBusinessStaff(businessId) {
+      return isSignedIn()
+        && isValidId(businessId)
+        && exists(/databases/$(database)/documents/staff_memberships/$(businessId + '_' + request.auth.uid))
+        && get(/databases/$(database)/documents/staff_memberships/$(businessId + '_' + request.auth.uid)).data.isActive == true;
+    }
+
+    function isBusinessMember(businessId) {
+      return isBusinessOwner(businessId) || isBusinessStaff(businessId) || isPlatformAdmin();
+    }
+
+    // Pillar 2: Validation Blueprints
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'phone', 'role', 'businessId', 'staffId', 'photoUrl', 'notificationPrefs', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role in ['customer', 'staff', 'admin']
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 32))
+        && (!('businessId' in data) || (data.businessId is string && data.businessId.size() <= 128))
+        && (!('staffId' in data) || (data.staffId is string && data.staffId.size() <= 128))
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 500))
+        && (!('notificationPrefs' in data) || data.notificationPrefs is map)
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBusiness(data) {
+      return data.keys().hasAll(['id', 'name', 'category', 'address', 'contactPhone', 'operatingHours', 'providerCount', 'averageServiceDuration', 'ownerId', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'category', 'description', 'address', 'contactPhone', 'contactEmail', 'operatingHours', 'providerCount', 'averageServiceDuration', 'slotCapacityPerInterval', 'waitlistOfferExpiryMinutes', 'queuePriorityRule', 'requireApproval', 'allowWalkIns', 'imageUrl', 'ownerId', 'isActive', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.category in ['Clinics', 'Diagnostic laboratories', 'Salons', 'Repair centres', 'Consultation centres', 'Other service businesses']
+        && (!('description' in data) || (data.description is string && data.description.size() <= 800))
+        && data.address is string && data.address.size() >= 3 && data.address.size() <= 240
+        && data.contactPhone is string && data.contactPhone.size() >= 3 && data.contactPhone.size() <= 32
+        && (!('contactEmail' in data) || (data.contactEmail is string && data.contactEmail.size() <= 160))
+        && data.operatingHours is map
+        && data.providerCount is int && data.providerCount >= 1 && data.providerCount <= 100
+        && data.averageServiceDuration is int && data.averageServiceDuration >= 5 && data.averageServiceDuration <= 480
+        && (!('slotCapacityPerInterval' in data) || (data.slotCapacityPerInterval is int && data.slotCapacityPerInterval >= 1 && data.slotCapacityPerInterval <= 50))
+        && (!('waitlistOfferExpiryMinutes' in data) || (data.waitlistOfferExpiryMinutes is int && data.waitlistOfferExpiryMinutes >= 1 && data.waitlistOfferExpiryMinutes <= 1440))
+        && (!('queuePriorityRule' in data) || data.queuePriorityRule in ['scheduled_first', 'fifo_arrival', 'weighted_appointment_priority'])
+        && (!('requireApproval' in data) || data.requireApproval is bool)
+        && (!('allowWalkIns' in data) || data.allowWalkIns is bool)
+        && (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 500))
+        && data.isActive is bool
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidService(data) {
+      return data.keys().hasAll(['id', 'businessId', 'ownerId', 'name', 'durationMinutes', 'price', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'businessId', 'ownerId', 'name', 'description', 'durationMinutes', 'bufferMinutes', 'price', 'isActive', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.businessId)
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && (!('description' in data) || (data.description is string && data.description.size() <= 400))
+        && data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 480
+        && (!('bufferMinutes' in data) || (data.bufferMinutes is int && data.bufferMinutes >= 0 && data.bufferMinutes <= 120))
+        && (data.price is int || data.price is float) && data.price >= 0 && data.price <= 100000
+        && data.isActive is bool
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaff(data) {
+      return data.keys().hasAll(['id', 'businessId', 'ownerId', 'name', 'roleTitle', 'assignedServiceIds', 'workingHours', 'isAvailable', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'businessId', 'ownerId', 'userId', 'name', 'roleTitle', 'workEmail', 'assignedServiceIds', 'workingHours', 'isAvailable', 'completedCount', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.businessId)
+        && isValidId(data.ownerId)
+        && (!('userId' in data) || (data.userId is string && data.userId.size() <= 128))
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 100
+        && data.roleTitle is string && data.roleTitle.size() >= 2 && data.roleTitle.size() <= 100
+        && (!('workEmail' in data) || (data.workEmail is string && data.workEmail.size() <= 160))
+        && data.assignedServiceIds is list && data.assignedServiceIds.size() <= 30
+        && (data.assignedServiceIds.size() == 0 || data.assignedServiceIds[0] is string)
+        && data.workingHours is map
+        && data.isAvailable is bool
+        && (!('completedCount' in data) || (data.completedCount is int && data.completedCount >= 0))
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffMembership(data) {
+      return data.keys().hasAll(['id', 'businessId', 'ownerId', 'userId', 'staffId', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'businessId', 'ownerId', 'userId', 'staffId', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.businessId)
+        && isValidId(data.ownerId)
+        && isValidId(data.userId)
+        && isValidId(data.staffId)
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBusinessHours(data) {
+      return data.keys().hasAll(['id', 'businessId', 'ownerId', 'schedule', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'businessId', 'ownerId', 'schedule', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.businessId)
+        && isValidId(data.ownerId)
+        && data.schedule is map
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStaffSchedule(data) {
+      return data.keys().hasAll(['id', 'businessId', 'staffId', 'ownerId', 'schedule', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'businessId', 'staffId', 'ownerId', 'schedule', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.businessId)
+        && isValidId(data.staffId)
+        && isValidId(data.ownerId)
+        && data.schedule is map
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppointment(data) {
+      return data.keys().hasAll(['id', 'appointmentCode', 'businessId', 'businessName', 'ownerId', 'customerId', 'customerName', 'serviceId', 'serviceName', 'serviceDuration', 'date', 'startTime', 'endTime', 'status', 'type', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'appointmentCode', 'businessId', 'businessName', 'ownerId', 'customerId', 'customerName', 'customerPhone', 'customerEmail', 'serviceId', 'serviceName', 'serviceDuration', 'staffId', 'staffName', 'date', 'startTime', 'endTime', 'status', 'type', 'queuePosition', 'estimatedWaitMinutes', 'notes', 'recoveredFromWaitlist', 'slotLockId', 'isDemo', 'checkedInAt', 'servingStartedAt', 'completedAt', 'cancelledAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.appointmentCode is string && data.appointmentCode.size() >= 4 && data.appointmentCode.size() <= 24
+        && isValidId(data.businessId)
+        && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120
+        && isValidId(data.ownerId)
+        && isValidId(data.customerId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 32))
+        && (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 160))
+        && isValidId(data.serviceId)
+        && data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 120
+        && data.serviceDuration is int && data.serviceDuration >= 5 && data.serviceDuration <= 480
+        && (!('staffId' in data) || (data.staffId is string && data.staffId.size() <= 128))
+        && (!('staffName' in data) || (data.staffName is string && data.staffName.size() <= 100))
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^\\d{2}:\\d{2}$')
+        && data.endTime is string && data.endTime.size() == 5 && data.endTime.matches('^\\d{2}:\\d{2}$')
+        && data.status in ['Pending Approval', 'Scheduled', 'Checked In', 'Waiting', 'Serving', 'Completed', 'Cancelled', 'No Show', 'Rejected']
+        && data.type in ['scheduled', 'walk_in']
+        && (!('queuePosition' in data) || (data.queuePosition is int && data.queuePosition >= 0 && data.queuePosition <= 10000))
+        && (!('estimatedWaitMinutes' in data) || (data.estimatedWaitMinutes is int && data.estimatedWaitMinutes >= 0 && data.estimatedWaitMinutes <= 10000))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 500))
+        && (!('recoveredFromWaitlist' in data) || data.recoveredFromWaitlist is bool)
+        && (!('slotLockId' in data) || (data.slotLockId is string && data.slotLockId.size() <= 128))
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && (!('checkedInAt' in data) || (data.checkedInAt is string && data.checkedInAt.size() <= 64))
+        && (!('servingStartedAt' in data) || (data.servingStartedAt is string && data.servingStartedAt.size() <= 64))
+        && (!('completedAt' in data) || (data.completedAt is string && data.completedAt.size() <= 64))
+        && (!('cancelledAt' in data) || (data.cancelledAt is string && data.cancelledAt.size() <= 64))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBusySlot(data) {
+      return data.keys().hasAll(['id', 'businessId', 'date', 'startTime', 'endTime', 'appointmentId', 'customerId', 'createdAt'])
+        && data.keys().hasOnly(['id', 'businessId', 'staffId', 'date', 'startTime', 'endTime', 'appointmentId', 'customerId', 'isDemo', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.businessId)
+        && (!('staffId' in data) || (data.staffId is string && data.staffId.size() <= 128))
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^\\d{2}:\\d{2}$')
+        && data.endTime is string && data.endTime.size() == 5 && data.endTime.matches('^\\d{2}:\\d{2}$')
+        && isValidId(data.appointmentId)
+        && isValidId(data.customerId)
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidQueueSummary(data) {
+      return data.keys().hasAll(['id', 'businessId', 'date', 'waitingCount', 'servingCount', 'completedCount', 'averageWaitMinutes', 'estimatedNextWaitMinutes', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'businessId', 'date', 'currentlyServingTokens', 'waitingCount', 'servingCount', 'completedCount', 'walkInCount', 'delayedCount', 'averageWaitMinutes', 'estimatedNextWaitMinutes', 'isDemo', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.businessId)
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && (!('currentlyServingTokens' in data) || (data.currentlyServingTokens is list && data.currentlyServingTokens.size() <= 20 && (data.currentlyServingTokens.size() == 0 || data.currentlyServingTokens[0] is string)))
+        && data.waitingCount is int && data.waitingCount >= 0
+        && data.servingCount is int && data.servingCount >= 0
+        && data.completedCount is int && data.completedCount >= 0
+        && (!('walkInCount' in data) || (data.walkInCount is int && data.walkInCount >= 0))
+        && (!('delayedCount' in data) || (data.delayedCount is int && data.delayedCount >= 0))
+        && data.averageWaitMinutes is int && data.averageWaitMinutes >= 0
+        && data.estimatedNextWaitMinutes is int && data.estimatedNextWaitMinutes >= 0
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQueueEntry(data) {
+      return data.keys().hasAll(['id', 'businessId', 'appointmentId', 'customerId', 'customerName', 'serviceId', 'serviceName', 'serviceDuration', 'date', 'type', 'status', 'tokenNumber', 'queuePosition', 'estimatedWaitMinutes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'businessId', 'appointmentId', 'customerId', 'customerName', 'customerPhone', 'serviceId', 'serviceName', 'serviceDuration', 'staffId', 'staffName', 'date', 'type', 'status', 'tokenNumber', 'queuePosition', 'estimatedWaitMinutes', 'priorityScore', 'arrivalTime', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.businessId)
+        && isValidId(data.appointmentId)
+        && isValidId(data.customerId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 32))
+        && isValidId(data.serviceId)
+        && data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 120
+        && data.serviceDuration is int && data.serviceDuration >= 5 && data.serviceDuration <= 480
+        && (!('staffId' in data) || (data.staffId is string && data.staffId.size() <= 128))
+        && (!('staffName' in data) || (data.staffName is string && data.staffName.size() <= 100))
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.type in ['scheduled', 'walk_in']
+        && data.status in ['Checked In', 'Waiting', 'Serving', 'Completed', 'Cancelled', 'No Show']
+        && data.tokenNumber is string && data.tokenNumber.size() >= 2 && data.tokenNumber.size() <= 24
+        && data.queuePosition is int && data.queuePosition >= 0 && data.queuePosition <= 10000
+        && data.estimatedWaitMinutes is int && data.estimatedWaitMinutes >= 0 && data.estimatedWaitMinutes <= 10000
+        && (!('priorityScore' in data) || data.priorityScore is int)
+        && (!('arrivalTime' in data) || (data.arrivalTime is string && data.arrivalTime.size() <= 32))
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWaitlist(data) {
+      return data.keys().hasAll(['id', 'businessId', 'businessName', 'customerId', 'customerName', 'serviceId', 'serviceName', 'preferredDate', 'timeRangeStart', 'timeRangeEnd', 'status', 'position', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'businessId', 'businessName', 'customerId', 'customerName', 'customerPhone', 'serviceId', 'serviceName', 'preferredDate', 'timeRangeStart', 'timeRangeEnd', 'preferredStaffId', 'status', 'position', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.businessId)
+        && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120
+        && isValidId(data.customerId)
+        && data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120
+        && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 32))
+        && isValidId(data.serviceId)
+        && data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 120
+        && data.preferredDate is string && data.preferredDate.size() == 10 && data.preferredDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.timeRangeStart is string && data.timeRangeStart.size() == 5 && data.timeRangeStart.matches('^\\d{2}:\\d{2}$')
+        && data.timeRangeEnd is string && data.timeRangeEnd.size() == 5 && data.timeRangeEnd.matches('^\\d{2}:\\d{2}$')
+        && (!('preferredStaffId' in data) || (data.preferredStaffId is string && data.preferredStaffId.size() <= 128))
+        && data.status in ['Waiting', 'Offered', 'Accepted', 'Declined', 'Expired', 'Cancelled']
+        && data.position is int && data.position >= 1 && data.position <= 10000
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWaitlistOffer(data) {
+      return data.keys().hasAll(['id', 'businessId', 'businessName', 'waitlistId', 'customerId', 'serviceId', 'serviceName', 'date', 'startTime', 'endTime', 'cancelledSlotId', 'status', 'expiresAtMs', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'businessId', 'businessName', 'waitlistId', 'customerId', 'serviceId', 'serviceName', 'staffId', 'staffName', 'date', 'startTime', 'endTime', 'cancelledSlotId', 'status', 'expiresAtMs', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.businessId)
+        && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120
+        && isValidId(data.waitlistId)
+        && isValidId(data.customerId)
+        && isValidId(data.serviceId)
+        && data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 120
+        && (!('staffId' in data) || (data.staffId is string && data.staffId.size() <= 128))
+        && (!('staffName' in data) || (data.staffName is string && data.staffName.size() <= 100))
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^\\d{2}:\\d{2}$')
+        && data.endTime is string && data.endTime.size() == 5 && data.endTime.matches('^\\d{2}:\\d{2}$')
+        && isValidId(data.cancelledSlotId)
+        && data.status in ['Pending', 'Accepted', 'Declined', 'Expired', 'ClaimedByOther']
+        && data.expiresAtMs is int && data.expiresAtMs > 0
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCancelledSlot(data) {
+      return data.keys().hasAll(['id', 'businessId', 'businessName', 'serviceId', 'serviceName', 'serviceDuration', 'date', 'startTime', 'endTime', 'cancelledAppointmentId', 'status', 'expiresAtMs', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'businessId', 'businessName', 'serviceId', 'serviceName', 'serviceDuration', 'staffId', 'staffName', 'date', 'startTime', 'endTime', 'cancelledAppointmentId', 'status', 'claimedByUid', 'expiresAtMs', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.businessId)
+        && data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 120
+        && isValidId(data.serviceId)
+        && data.serviceName is string && data.serviceName.size() >= 1 && data.serviceName.size() <= 120
+        && data.serviceDuration is int && data.serviceDuration >= 5 && data.serviceDuration <= 480
+        && (!('staffId' in data) || (data.staffId is string && data.staffId.size() <= 128))
+        && (!('staffName' in data) || (data.staffName is string && data.staffName.size() <= 100))
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^\\d{2}:\\d{2}$')
+        && data.endTime is string && data.endTime.size() == 5 && data.endTime.matches('^\\d{2}:\\d{2}$')
+        && isValidId(data.cancelledAppointmentId)
+        && data.status in ['open', 'claimed', 'expired']
+        && (!('claimedByUid' in data) || (data.claimedByUid is string && data.claimedByUid.size() <= 128))
+        && data.expiresAtMs is int && data.expiresAtMs > 0
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'userId', 'type', 'title', 'message', 'read', 'channel', 'createdAt'])
+        && data.keys().hasOnly(['id', 'userId', 'businessId', 'type', 'title', 'message', 'relatedId', 'read', 'channel', 'isDemo', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.userId)
+        && (!('businessId' in data) || (data.businessId is string && data.businessId.size() <= 128))
+        && data.type is string && data.type.size() >= 1 && data.type.size() <= 64
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 400
+        && (!('relatedId' in data) || (data.relatedId is string && data.relatedId.size() <= 128))
+        && data.read is bool
+        && data.channel == 'in_app'
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAttendanceRecord(data) {
+      return data.keys().hasAll(['id', 'businessId', 'customerId', 'appointmentId', 'serviceId', 'date', 'startTime', 'hourOfDay', 'outcome', 'createdAt'])
+        && data.keys().hasOnly(['id', 'businessId', 'customerId', 'appointmentId', 'serviceId', 'date', 'startTime', 'hourOfDay', 'outcome', 'isDemo', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.businessId)
+        && isValidId(data.customerId)
+        && isValidId(data.appointmentId)
+        && isValidId(data.serviceId)
+        && data.date is string && data.date.size() == 10 && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.startTime is string && data.startTime.size() == 5 && data.startTime.matches('^\\d{2}:\\d{2}$')
+        && data.hourOfDay is int && data.hourOfDay >= 0 && data.hourOfDay <= 23
+        && data.outcome in ['Attended', 'Cancelled', 'No Show']
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['id', 'businessId', 'actorId', 'actorRole', 'action', 'entityType', 'entityId', 'details', 'createdAt'])
+        && data.keys().hasOnly(['id', 'businessId', 'actorId', 'actorRole', 'action', 'entityType', 'entityId', 'details', 'isDemo', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.businessId)
+        && isValidId(data.actorId)
+        && data.actorRole in ['customer', 'staff', 'admin']
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 40
+        && data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128
+        && data.details is string && data.details.size() <= 400
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBusinessCustomer(data) {
+      return data.keys().hasAll(['id', 'businessId', 'ownerId', 'name', 'email', 'phone', 'preferredServiceIds', 'preferredServiceNames', 'appointmentHistoryCount', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'businessId', 'ownerId', 'name', 'email', 'phone', 'preferredServiceIds', 'preferredServiceNames', 'appointmentHistoryCount', 'completedVisits', 'cancelledVisits', 'noShowVisits', 'lastVisitDate', 'notes', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.businessId)
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() <= 160
+        && data.phone is string && data.phone.size() <= 32
+        && data.preferredServiceIds is list && data.preferredServiceIds.size() <= 20
+        && data.preferredServiceNames is list && data.preferredServiceNames.size() <= 20
+        && data.appointmentHistoryCount is int && data.appointmentHistoryCount >= 0 && data.appointmentHistoryCount <= 10000
+        && (!('completedVisits' in data) || (data.completedVisits is int && data.completedVisits >= 0))
+        && (!('cancelledVisits' in data) || (data.cancelledVisits is int && data.cancelledVisits >= 0))
+        && (!('noShowVisits' in data) || (data.noShowVisits is int && data.noShowVisits >= 0))
+        && (!('lastVisitDate' in data) || (data.lastVisitDate is string && data.lastVisitDate.size() <= 10))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 400))
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Collection Rules
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isPlatformAdmin());
+      allow list: if isPlatformAdmin() && resource.data.uid is string;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && request.auth.uid == userId
+        && incoming().uid == request.auth.uid
+        && (incoming().role == 'customer' || isPlatformAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUser(incoming())
+        && (request.auth.uid == userId || isPlatformAdmin())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isPlatformAdmin() ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'photoUrl', 'notificationPrefs', 'updatedAt'])) ||
+          (incoming().role == 'admin' && 'businessId' in incoming() && isBusinessOwner(incoming().businessId) && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'businessId', 'staffId', 'updatedAt'])) ||
+          (incoming().role == 'staff' && 'businessId' in incoming() && isBusinessStaff(incoming().businessId) && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'businessId', 'staffId', 'updatedAt']))
+        );
+      allow delete: if isPlatformAdmin() && isValidId(userId);
+    }
+
+    match /businesses/{businessId} {
+      allow get: if isValidId(businessId) && (resource == null || resource.data.isActive == true || (isSignedIn() && (resource.data.ownerId == request.auth.uid || isBusinessStaff(businessId) || isPlatformAdmin())));
+      allow list: if resource.data.isActive == true || (isSignedIn() && (resource.data.ownerId == request.auth.uid || isBusinessStaff(resource.data.id) || isPlatformAdmin()));
+      allow create: if isVerifiedUser()
+        && isValidId(businessId)
+        && isValidBusiness(incoming())
+        && incoming().id == businessId
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(businessId)
+        && isValidBusiness(incoming())
+        && (existing().ownerId == request.auth.uid || isPlatformAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'description', 'address', 'contactPhone', 'contactEmail', 'operatingHours', 'providerCount', 'averageServiceDuration', 'slotCapacityPerInterval', 'waitlistOfferExpiryMinutes', 'queuePriorityRule', 'requireApproval', 'allowWalkIns', 'imageUrl', 'isActive', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(businessId) && (existing().ownerId == request.auth.uid || isPlatformAdmin());
+    }
+
+    match /services/{serviceId} {
+      allow get: if isValidId(serviceId) && (resource == null || resource.data.isActive == true || isBusinessMember(resource.data.businessId));
+      allow list: if resource.data.isActive == true || isBusinessMember(resource.data.businessId);
+      allow create: if isVerifiedUser()
+        && isValidId(serviceId)
+        && isValidService(incoming())
+        && incoming().id == serviceId
+        && isBusinessOwner(incoming().businessId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(serviceId)
+        && isValidService(incoming())
+        && (isBusinessOwner(existing().businessId) || isPlatformAdmin())
+        && incoming().id == existing().id
+        && incoming().businessId == existing().businessId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'durationMinutes', 'bufferMinutes', 'price', 'isActive', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(serviceId) && (isBusinessOwner(existing().businessId) || isPlatformAdmin());
+    }
+
+    match /staff/{staffId} {
+      allow get: if isValidId(staffId) && (resource == null || resource.data.isAvailable == true || isBusinessMember(resource.data.businessId));
+      allow list: if resource.data.isAvailable == true || isBusinessMember(resource.data.businessId);
+      allow create: if isVerifiedUser()
+        && isValidId(staffId)
+        && isValidStaff(incoming())
+        && incoming().id == staffId
+        && isBusinessOwner(incoming().businessId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(staffId)
+        && isValidStaff(incoming())
+        && incoming().id == existing().id
+        && incoming().businessId == existing().businessId
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          ((isBusinessOwner(existing().businessId) || isPlatformAdmin()) && incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'name', 'roleTitle', 'workEmail', 'assignedServiceIds', 'workingHours', 'isAvailable', 'completedCount', 'updatedAt'])) ||
+          (isBusinessStaff(existing().businessId) && existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['isAvailable', 'updatedAt']))
+        );
+      allow delete: if isVerifiedUser() && isValidId(staffId) && (isBusinessOwner(existing().businessId) || isPlatformAdmin());
+    }
+
+    match /staff_memberships/{membershipId} {
+      allow get: if isSignedIn() && isValidId(membershipId) && (resource.data.userId == request.auth.uid || isBusinessOwner(resource.data.businessId) || isPlatformAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || resource.data.ownerId == request.auth.uid || isPlatformAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(membershipId)
+        && isValidStaffMembership(incoming())
+        && membershipId == (incoming().businessId + '_' + incoming().userId)
+        && isBusinessOwner(incoming().businessId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(membershipId)
+        && isValidStaffMembership(incoming())
+        && (isBusinessOwner(existing().businessId) || isPlatformAdmin())
+        && incoming().businessId == existing().businessId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isActive', 'staffId', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(membershipId) && (isBusinessOwner(existing().businessId) || isPlatformAdmin());
+    }
+
+    match /business_hours/{businessId} {
+      allow get: if isValidId(businessId) && (resource == null || resource.data.businessId is string);
+      allow list: if resource.data.businessId is string;
+      allow create: if isVerifiedUser()
+        && isValidId(businessId)
+        && isValidBusinessHours(incoming())
+        && incoming().id == businessId
+        && incoming().businessId == businessId
+        && isBusinessOwner(businessId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(businessId)
+        && isValidBusinessHours(incoming())
+        && (isBusinessOwner(businessId) || isPlatformAdmin())
+        && incoming().businessId == existing().businessId
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['schedule', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(businessId) && (isBusinessOwner(businessId) || isPlatformAdmin());
+    }
+
+    match /staff_schedules/{staffId} {
+      allow get: if isValidId(staffId) && (resource == null || resource.data.businessId is string);
+      allow list: if resource.data.businessId is string;
+      allow create: if isVerifiedUser()
+        && isValidId(staffId)
+        && isValidStaffSchedule(incoming())
+        && incoming().id == staffId
+        && incoming().staffId == staffId
+        && isBusinessOwner(incoming().businessId)
+        && incoming().ownerId == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(staffId)
+        && isValidStaffSchedule(incoming())
+        && (isBusinessOwner(existing().businessId) || isPlatformAdmin())
+        && incoming().businessId == existing().businessId
+        && incoming().staffId == existing().staffId
+        && incoming().ownerId == existing().ownerId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['schedule', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isValidId(staffId) && (isBusinessOwner(existing().businessId) || isPlatformAdmin());
+    }
+
+    match /appointments/{appointmentId} {
+      allow get: if isSignedIn() && isValidId(appointmentId) && (resource.data.customerId == request.auth.uid || isBusinessMember(resource.data.businessId));
+      allow list: if isSignedIn() && (resource.data.customerId == request.auth.uid || isBusinessMember(resource.data.businessId));
+      allow create: if isVerifiedUser()
+        && isValidId(appointmentId)
+        && isValidAppointment(incoming())
+        && incoming().id == appointmentId
+        && exists(/databases/$(database)/documents/businesses/$(incoming().businessId))
+        && get(/databases/$(database)/documents/businesses/$(incoming().businessId)).data.ownerId == incoming().ownerId
+        && exists(/databases/$(database)/documents/services/$(incoming().serviceId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().customerId == request.auth.uid && incoming().type == 'scheduled' && incoming().status in ['Scheduled', 'Pending Approval']) ||
+          isBusinessMember(incoming().businessId)
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(appointmentId)
+        && isValidAppointment(incoming())
+        && incoming().id == existing().id
+        && incoming().businessId == existing().businessId
+        && incoming().ownerId == existing().ownerId
+        && incoming().customerId == existing().customerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (!(existing().status in ['Completed', 'Cancelled', 'No Show', 'Rejected']) || isBusinessOwner(existing().businessId) || isPlatformAdmin())
+        && (
+          (existing().customerId == request.auth.uid && (
+            (existing().status in ['Pending Approval', 'Scheduled', 'Checked In', 'Waiting'] && incoming().status == 'Cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelledAt', 'updatedAt'])) ||
+            (existing().status in ['Pending Approval', 'Scheduled'] && incoming().status == 'Scheduled' && incoming().diff(existing()).affectedKeys().hasOnly(['date', 'startTime', 'endTime', 'staffId', 'staffName', 'slotLockId', 'status', 'updatedAt'])) ||
+            (existing().status in ['Scheduled', 'Checked In'] && incoming().status in ['Checked In', 'Waiting'] && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'checkedInAt', 'queuePosition', 'estimatedWaitMinutes', 'updatedAt']))
+          )) ||
+          (isBusinessMember(existing().businessId) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'staffId', 'staffName', 'date', 'startTime', 'endTime', 'slotLockId', 'queuePosition', 'estimatedWaitMinutes', 'notes', 'checkedInAt', 'servingStartedAt', 'completedAt', 'cancelledAt', 'updatedAt']))
+        );
+      allow delete: if isVerifiedUser() && isValidId(appointmentId) && (isBusinessOwner(existing().businessId) || isPlatformAdmin());
+    }
+
+    match /busy_slots/{lockId} {
+      allow get: if isValidId(lockId) && (resource == null || resource.data.businessId is string);
+      allow list: if resource.data.businessId is string;
+      allow create: if isVerifiedUser()
+        && isValidId(lockId)
+        && isValidBusySlot(incoming())
+        && incoming().id == lockId
+        && exists(/databases/$(database)/documents/businesses/$(incoming().businessId))
+        && incoming().createdAt == request.time
+        && (incoming().customerId == request.auth.uid || isBusinessMember(incoming().businessId));
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(lockId) && (existing().customerId == request.auth.uid || isBusinessMember(existing().businessId));
+    }
+
+    match /queues/{queueId} {
+      allow get: if isValidId(queueId) && (resource == null || resource.data.businessId is string);
+      allow list: if resource.data.businessId is string;
+      allow create: if isVerifiedUser()
+        && isValidId(queueId)
+        && isValidQueueSummary(incoming())
+        && incoming().id == queueId
+        && queueId == (incoming().businessId + '_' + incoming().date)
+        && exists(/databases/$(database)/documents/businesses/$(incoming().businessId))
+        && (
+          isBusinessMember(incoming().businessId) ||
+          (incoming().servingCount == 0 && incoming().completedCount == 0 && incoming().waitingCount <= 1)
+        )
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(queueId)
+        && isValidQueueSummary(incoming())
+        && incoming().id == existing().id
+        && incoming().businessId == existing().businessId
+        && incoming().date == existing().date
+        && incoming().updatedAt == request.time
+        && (
+          (isBusinessMember(existing().businessId) && incoming().diff(existing()).affectedKeys().hasOnly(['currentlyServingTokens', 'waitingCount', 'servingCount', 'completedCount', 'walkInCount', 'delayedCount', 'averageWaitMinutes', 'estimatedNextWaitMinutes', 'updatedAt'])) ||
+          (incoming().waitingCount >= existing().waitingCount && incoming().waitingCount <= existing().waitingCount + 1 && incoming().diff(existing()).affectedKeys().hasOnly(['waitingCount', 'estimatedNextWaitMinutes', 'updatedAt']))
+        );
+      allow delete: if isVerifiedUser() && isValidId(queueId) && (isBusinessOwner(existing().businessId) || isPlatformAdmin());
+    }
+
+    match /queue_entries/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId) && (resource.data.customerId == request.auth.uid || isBusinessMember(resource.data.businessId));
+      allow list: if isSignedIn() && (resource.data.customerId == request.auth.uid || isBusinessMember(resource.data.businessId));
+      allow create: if isVerifiedUser()
+        && isValidId(entryId)
+        && isValidQueueEntry(incoming())
+        && incoming().id == entryId
+        && exists(/databases/$(database)/documents/businesses/$(incoming().businessId))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isBusinessMember(incoming().businessId) ||
+          (
+            incoming().customerId == request.auth.uid
+            && exists(/databases/$(database)/documents/appointments/$(incoming().appointmentId))
+            && get(/databases/$(database)/documents/appointments/$(incoming().appointmentId)).data.customerId == request.auth.uid
+            && get(/databases/$(database)/documents/appointments/$(incoming().appointmentId)).data.businessId == incoming().businessId
+            && get(/databases/$(database)/documents/appointments/$(incoming().appointmentId)).data.status in ['Scheduled', 'Checked In', 'Waiting']
+          )
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(entryId)
+        && isValidQueueEntry(incoming())
+        && incoming().id == existing().id
+        && incoming().businessId == existing().businessId
+        && incoming().customerId == existing().customerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isBusinessMember(existing().businessId) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'staffId', 'staffName', 'queuePosition', 'estimatedWaitMinutes', 'priorityScore', 'updatedAt'])) ||
+          (existing().customerId == request.auth.uid && incoming().status == 'Cancelled' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isVerifiedUser() && isValidId(entryId) && (isBusinessOwner(existing().businessId) || isPlatformAdmin());
+    }
+
+    match /waitlists/{waitlistId} {
+      allow get: if isSignedIn() && isValidId(waitlistId) && (resource.data.customerId == request.auth.uid || isBusinessMember(resource.data.businessId));
+      allow list: if isSignedIn() && (resource.data.customerId == request.auth.uid || isBusinessMember(resource.data.businessId));
+      allow create: if isVerifiedUser()
+        && isValidId(waitlistId)
+        && isValidWaitlist(incoming())
+        && incoming().id == waitlistId
+        && exists(/databases/$(database)/documents/businesses/$(incoming().businessId))
+        && (
+          (incoming().customerId == request.auth.uid && incoming().status == 'Waiting') ||
+          isBusinessMember(incoming().businessId)
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(waitlistId)
+        && isValidWaitlist(incoming())
+        && incoming().id == existing().id
+        && incoming().businessId == existing().businessId
+        && incoming().customerId == existing().customerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().customerId == request.auth.uid && incoming().status in ['Accepted', 'Declined', 'Cancelled'] && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (isBusinessMember(existing().businessId) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'position', 'updatedAt']))
+        );
+      allow delete: if isVerifiedUser() && isValidId(waitlistId) && (existing().customerId == request.auth.uid || isBusinessOwner(existing().businessId) || isPlatformAdmin());
+    }
+
+    match /waitlist_offers/{offerId} {
+      allow get: if isSignedIn() && isValidId(offerId) && (resource.data.customerId == request.auth.uid || isBusinessMember(resource.data.businessId));
+      allow list: if isSignedIn() && (resource.data.customerId == request.auth.uid || isBusinessMember(resource.data.businessId));
+      allow create: if isVerifiedUser()
+        && isValidId(offerId)
+        && isValidWaitlistOffer(incoming())
+        && incoming().id == offerId
+        && isBusinessMember(incoming().businessId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(offerId)
+        && isValidWaitlistOffer(incoming())
+        && incoming().id == existing().id
+        && incoming().businessId == existing().businessId
+        && incoming().customerId == existing().customerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().customerId == request.auth.uid && existing().status == 'Pending' && incoming().status in ['Accepted', 'Declined'] && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (isBusinessMember(existing().businessId) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isVerifiedUser() && isValidId(offerId) && (isBusinessOwner(existing().businessId) || isPlatformAdmin());
+    }
+
+    match /cancelled_slots/{slotReleaseId} {
+      allow get: if isSignedIn() && isValidId(slotReleaseId) && (resource == null || resource.data.businessId is string);
+      allow list: if isSignedIn() && resource.data.businessId is string;
+      allow create: if isVerifiedUser()
+        && isValidId(slotReleaseId)
+        && isValidCancelledSlot(incoming())
+        && incoming().id == slotReleaseId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isBusinessMember(incoming().businessId) && incoming().status in ['open', 'claimed', 'expired']) ||
+          (incoming().status == 'open' && exists(/databases/$(database)/documents/appointments/$(incoming().cancelledAppointmentId)) && get(/databases/$(database)/documents/appointments/$(incoming().cancelledAppointmentId)).data.customerId == request.auth.uid)
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(slotReleaseId)
+        && isValidCancelledSlot(incoming())
+        && existing().status == 'open'
+        && incoming().id == existing().id
+        && incoming().businessId == existing().businessId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().status == 'claimed' && incoming().claimedByUid == request.auth.uid && request.time.toMillis() <= existing().expiresAtMs && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'updatedAt'])) ||
+          (isBusinessMember(existing().businessId) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'claimedByUid', 'updatedAt']))
+        );
+      allow delete: if isVerifiedUser() && isValidId(slotReleaseId) && isBusinessMember(existing().businessId);
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && (resource.data.userId == request.auth.uid || (resource.data.businessId is string && isBusinessOwner(resource.data.businessId)) || isPlatformAdmin());
+      allow list: if isSignedIn() && (resource.data.userId == request.auth.uid || isPlatformAdmin());
+      allow create: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().createdAt == request.time
+        && (incoming().userId == request.auth.uid || ('businessId' in incoming() && isBusinessMember(incoming().businessId)));
+      allow update: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && existing().userId == request.auth.uid
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isVerifiedUser() && isValidId(notificationId) && (existing().userId == request.auth.uid || isPlatformAdmin());
+    }
+
+    match /attendance_records/{recordId} {
+      allow get: if isSignedIn() && isValidId(recordId) && (resource.data.customerId == request.auth.uid || isBusinessMember(resource.data.businessId));
+      allow list: if isSignedIn() && (resource.data.customerId == request.auth.uid || isBusinessMember(resource.data.businessId));
+      allow create: if isVerifiedUser()
+        && isValidId(recordId)
+        && isValidAttendanceRecord(incoming())
+        && incoming().id == recordId
+        && incoming().createdAt == request.time
+        && (
+          isBusinessMember(incoming().businessId) ||
+          (
+            incoming().customerId == request.auth.uid
+            && incoming().outcome == 'Cancelled'
+            && exists(/databases/$(database)/documents/appointments/$(incoming().appointmentId))
+            && get(/databases/$(database)/documents/appointments/$(incoming().appointmentId)).data.customerId == request.auth.uid
+            && get(/databases/$(database)/documents/appointments/$(incoming().appointmentId)).data.businessId == incoming().businessId
+          )
+        );
+      allow update: if isVerifiedUser()
+        && isValidId(recordId)
+        && isValidAttendanceRecord(incoming())
+        && isBusinessMember(existing().businessId)
+        && incoming().businessId == existing().businessId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['outcome']);
+      allow delete: if isVerifiedUser() && isValidId(recordId) && (isBusinessOwner(existing().businessId) || isPlatformAdmin());
+    }
+
+    match /activity_logs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && isBusinessMember(resource.data.businessId);
+      allow list: if isSignedIn() && isBusinessMember(resource.data.businessId);
+      allow create: if isVerifiedUser()
+        && isValidId(logId)
+        && isValidActivityLog(incoming())
+        && incoming().id == logId
+        && incoming().actorId == request.auth.uid
+        && exists(/databases/$(database)/documents/businesses/$(incoming().businessId))
+        && (isBusinessMember(incoming().businessId) || incoming().actorRole == 'customer')
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && isValidId(logId) && (isBusinessOwner(existing().businessId) || isPlatformAdmin());
+    }
+
+    match /business_customers/{customerProfileId} {
+      allow get: if isSignedIn() && isValidId(customerProfileId) && isBusinessMember(resource.data.businessId);
+      allow list: if isSignedIn() && isBusinessMember(resource.data.businessId);
+      allow create: if isVerifiedUser()
+        && isValidId(customerProfileId)
+        && isValidBusinessCustomer(incoming())
+        && incoming().id == customerProfileId
+        && isBusinessMember(incoming().businessId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(customerProfileId)
+        && isValidBusinessCustomer(incoming())
+        && isBusinessMember(existing().businessId)
+        && incoming().id == existing().id
+        && incoming().businessId == existing().businessId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(customerProfileId) && (isBusinessOwner(existing().businessId) || isPlatformAdmin());
+    }
+  }
+}
